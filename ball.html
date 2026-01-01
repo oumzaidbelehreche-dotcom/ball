@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>لعبة كرة الشمس - نظام الحفظ الدائم</title>
+    <style>
+        :root {
+            --primary: #ffcc00;
+            --bg: #0a0a0a;
+            --panel: #1a1a1a;
+            --glass: rgba(255, 255, 255, 0.1);
+        }
+
+        body { margin: 0; overflow: hidden; background: var(--bg); font-family: 'Segoe UI', sans-serif; touch-action: none; color: white; }
+        canvas { display: block; }
+
+        /* شاشة تسجيل الدخول */
+        #loginScreen {
+            position: fixed; inset: 0; background: var(--bg);
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            z-index: 1000;
+        }
+
+        .login-panel {
+            background: var(--panel); padding: 30px; border-radius: 30px;
+            width: 85%; max-width: 350px; text-align: center;
+            border: 1px solid #333; box-shadow: 0 0 50px rgba(0,0,0,0.8);
+        }
+
+        input {
+            width: 100%; padding: 15px; margin: 10px 0; border-radius: 15px;
+            border: 1px solid #444; background: #252525; color: white;
+            box-sizing: border-box; outline: none;
+        }
+
+        .start-btn {
+            width: 100%; padding: 15px; margin-top: 15px; border-radius: 15px;
+            border: none; background: var(--primary); color: black;
+            font-size: 18px; font-weight: bold; cursor: pointer;
+        }
+
+        /* واجهة اللعبة */
+        .top-ui {
+            position: absolute; top: 20px; left: 20px; right: 20px;
+            display: none; justify-content: space-between; align-items: center;
+            z-index: 100; pointer-events: none;
+        }
+
+        .controls-left { display: flex; gap: 10px; pointer-events: auto; }
+
+        .btn-ui {
+            background: var(--glass); backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 12px;
+            width: 50px; height: 50px; display: flex; align-items: center; justify-content: center;
+            cursor: pointer; transition: 0.2s; font-size: 20px;
+        }
+
+        .score-val { font-size: 32px; font-weight: 900; display: block; line-height: 1; text-align: right; }
+
+        /* النوافذ */
+        .modal {
+            position: fixed; inset: 0; background: rgba(0,0,0,0.9);
+            display: none; flex-direction: column; align-items: center; justify-content: center;
+            z-index: 500; backdrop-filter: blur(8px);
+        }
+
+        .shop-panel {
+            background: var(--panel); padding: 20px; border-radius: 30px;
+            width: 90%; max-width: 400px; height: 75vh; display: flex; flex-direction: column;
+            border: 1px solid #333;
+        }
+
+        .skin-grid {
+            flex: 1; overflow-y: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+            padding: 10px; margin: 15px 0;
+        }
+
+        .skin-card {
+            background: #252525; padding: 15px; border-radius: 20px; text-align: center; border: 1px solid #444;
+        }
+
+        .skin-preview { width: 25px; height: 25px; border-radius: 50%; margin: 0 auto 8px; }
+
+        .buy-btn-small { width: 100%; padding: 8px; border-radius: 10px; border: none; background: var(--primary); font-weight: bold; cursor: pointer; }
+        .owned { background: #444; color: #888; }
+    </style>
+</head>
+<body>
+
+    <div id="loginScreen">
+        <div class="login-panel">
+            <h1 style="color: var(--primary);">دخول اللاعب</h1>
+            <input type="text" id="username" placeholder="اسم المستخدم">
+            <input type="password" id="password" placeholder="كلمة المرور">
+            <button class="start-btn" onclick="tryLogin()">ابدأ اللعب</button>
+        </div>
+    </div>
+
+    <div class="top-ui" id="gameUI">
+        <div class="controls-left">
+            <div class="btn-ui" onclick="togglePause()">⏸</div>
+            <div class="btn-ui" onclick="openShop()">🛒</div>
+        </div>
+        <div>
+            <span class="score-val" id="score">0</span>
+            <small id="highScoreText" style="color: var(--primary); font-weight: bold;">أفضل: 0</small>
+            <div style="font-size: 14px; text-align: right;">💰 <span id="gameCoins">0</span></div>
+        </div>
+    </div>
+
+    <div id="pauseModal" class="modal">
+        <div class="login-panel">
+            <h2 style="color: var(--primary);">متوقف</h2>
+            <button class="start-btn" onclick="togglePause()">استمرار</button>
+        </div>
+    </div>
+
+    <div id="shopModal" class="modal">
+        <div class="shop-panel">
+            <h2 style="color: var(--primary); margin: 0;">المتجر</h2>
+            <p>رصيدك: <span id="userCoins">0</span> 💰</p>
+            <div class="skin-grid" id="skinGrid"></div>
+            <button class="start-btn" style="background: #ff3b3b; color: white;" onclick="closeShop()">إغلاق</button>
+        </div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // جلب البيانات مع الحفظ الدائم
+        let userData = JSON.parse(localStorage.getItem('ballGame_Final_V1')) || {
+            coins: 100,
+            highScore: 0,
+            currentSkin: 'default',
+            ownedSkins: ['default']
+        };
+
+        const skins = {
+            default: { name: "أساسي", color: "#ffffff", price: 0, glow: 10 },
+            neon_g: { name: "نيون أخضر", color: "#00ff88", price: 100, glow: 20 },
+            gold: { name: "ذهب", color: "#ffd700", price: 300, glow: 30 },
+            lava: { name: "حمم", color: "#ff4500", price: 400, glow: 35 },
+            sun: { name: "الشمس ☀️", color: "#ff9500", price: 800, glow: 60, special: true },
+            nova: { name: "نجم", color: "#ffffff", price: 1500, glow: 80, special: true }
+        };
+
+        let score = 0, isPaused = false, gameActive = false, inShop = false;
+        let obstacles = [], coinsArr = [];
+        let player = { x: 0, y: 0, radius: 15 };
+
+        function save() { localStorage.setItem('ballGame_Final_V1', JSON.stringify(userData)); }
+
+        function tryLogin() {
+            if(document.getElementById('username').value.trim() !== "") {
+                document.getElementById('loginScreen').style.display = "none";
+                document.getElementById('gameUI').style.display = "flex";
+                gameActive = true;
+                initGame();
+                loop();
+            }
+        }
+
+        function initGame() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            player.x = canvas.width / 2;
+            player.y = canvas.height - 150;
+            obstacles = [];
+            coinsArr = [];
+        }
+
+        function togglePause() { if(!inShop) { isPaused = !isPaused; document.getElementById('pauseModal').style.display = isPaused ? 'flex' : 'none'; } }
+
+        function openShop() {
+            isPaused = inShop = true;
+            document.getElementById('shopModal').style.display = 'flex';
+            document.getElementById('userCoins').innerText = userData.coins;
+            const grid = document.getElementById('skinGrid');
+            grid.innerHTML = "";
+            for(let key in skins) {
+                const s = skins[key];
+                const owned = userData.ownedSkins.includes(key);
+                grid.innerHTML += `<div class="skin-card">
+                    <div class="skin-preview" style="background:${s.color}; box-shadow: 0 0 10px ${s.color}"></div>
+                    <div style="font-size:12px;">${s.name}</div>
+                    <button class="buy-btn-small ${owned?'owned':''}" onclick="buySkin('${key}')">
+                        ${owned ? (userData.currentSkin === key ? 'مجهز' : 'اختيار') : s.price + '💰'}
+                    </button></div>`;
+            }
+        }
+
+        function closeShop() { document.getElementById('shopModal').style.display = 'none'; isPaused = inShop = false; }
+
+        function buySkin(key) {
+            if(userData.ownedSkins.includes(key)) { userData.currentSkin = key; }
+            else if(userData.coins >= skins[key].price) {
+                userData.coins -= skins[key].price;
+                userData.ownedSkins.push(key);
+                userData.currentSkin = key;
+            }
+            save(); openShop();
+        }
+
+        function update() {
+            if(!gameActive || isPaused) return;
+
+            if(Math.random() < 0.05 && (obstacles.length === 0 || obstacles[obstacles.length-1].y > 170)) {
+                obstacles.push({ y: -50, gapX: Math.random() * (canvas.width - 150) + 10, passed: false });
+            }
+
+            obstacles.forEach((obs, i) => {
+                obs.y += 6;
+                // الاصطدام
+                if(player.y < obs.y + 20 && player.y + 10 > obs.y && (player.x - 12 < obs.gapX || player.x + 12 > obs.gapX + 130)) {
+                    if(score > userData.highScore) userData.highScore = score;
+                    score = 0; obstacles = []; save();
+                }
+                // تجاوز الحاجز = ربح عملة + نقطة
+                if(!obs.passed && obs.y > player.y) { 
+                    obs.passed = true; 
+                    score++; 
+                    userData.coins += 5; // تربح 5 عملات لكل حاجز تتجاوزه!
+                    save();
+                }
+                if(obs.y > canvas.height) obstacles.splice(i, 1);
+            });
+
+            document.getElementById('score').innerText = score;
+            document.getElementById('gameCoins').innerText = userData.coins;
+            document.getElementById('highScoreText').innerText = "أفضل: " + userData.highScore;
+        }
+
+        function draw() {
+            ctx.fillStyle = "#0a0a0a"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = "#333";
+            obstacles.forEach(obs => {
+                ctx.fillRect(0, obs.y, obs.gapX, 20);
+                ctx.fillRect(obs.gapX + 130, obs.y, canvas.width, 20);
+            });
+
+            const skin = skins[userData.currentSkin];
+            ctx.save();
+            ctx.shadowBlur = skin.glow; ctx.shadowColor = skin.color;
+            if(skin.special) {
+                let grd = ctx.createRadialGradient(player.x, player.y, 2, player.x, player.y, 35);
+                grd.addColorStop(0, "#fff"); grd.addColorStop(0.3, skin.color); grd.addColorStop(1, "transparent");
+                ctx.fillStyle = grd; ctx.beginPath(); ctx.arc(player.x, player.y, 35, 0, Math.PI*2); ctx.fill();
+            } else {
+                ctx.fillStyle = skin.color; ctx.beginPath(); ctx.arc(player.x, player.y, player.radius, 0, Math.PI*2); ctx.fill();
+            }
+            ctx.restore();
+        }
+
+        const handleMove = (e) => { if(gameActive && !isPaused) player.x = e.touches ? e.touches[0].clientX : e.clientX; };
+        window.addEventListener('mousemove', handleMove);
+        window.addEventListener('touchmove', (e) => { e.preventDefault(); handleMove(e); }, {passive:false});
+
+        function loop() { update(); draw(); requestAnimationFrame(loop); }
+    </script>
+</body>
+</html>
